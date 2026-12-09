@@ -1,0 +1,78 @@
+name: Build Alpine Realms (1.20.1 Forge)
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Unzip Mod Archive (if uploaded as ZIP)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "build.gradle" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -type f -name "*.zip" | head -n 1 || true)
+            if [ -z "${ZIP_FILE}" ]; then
+              echo "ERROR: Neither build.gradle nor a .zip archive was found in repository."
+              exit 1
+            fi
+            echo "Found archive: ${ZIP_FILE}"
+            rm -rf _unzip_tmp
+            mkdir -p _unzip_tmp
+            unzip -q "${ZIP_FILE}" -d _unzip_tmp
+            GRADLE_PATH=$(find _unzip_tmp -maxdepth 3 -name "build.gradle" | head -n 1 || true)
+            if [ -z "${GRADLE_PATH}" ]; then
+              echo "ERROR: Could not locate build.gradle inside ${ZIP_FILE}."
+              exit 1
+            fi
+            MOD_ROOT=$(dirname "${GRADLE_PATH}")
+            echo "Detected mod project root: ${MOD_ROOT}"
+            cp -a "${MOD_ROOT}/." .
+            rm -rf _unzip_tmp
+          fi
+          ls -la
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.1.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.1.1'
+
+      - name: Compile & Reobfuscate Forge 1.20.1 Mod
+        run: gradle --no-daemon build --stacktrace
+
+      - name: Verify Built JAR & Collect Artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          MAIN_JAR=$(find build/libs -maxdepth 1 -type f -name "*.jar" ! -name "*-sources.jar" ! -name "*-javadoc.jar" | head -n 1)
+          if [ -z "${MAIN_JAR}" ]; then
+            echo "ERROR: No compiled mod JAR found in build/libs."
+            exit 1
+          fi
+          echo "Built mod JAR: ${MAIN_JAR}"
+          unzip -p "${MAIN_JAR}" META-INF/mods.toml | grep -q 'modId="alpinerealms"'
+          cp "${MAIN_JAR}" dist/
+          ls -lh dist/
+
+      - name: Upload Compiled Mod JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpine-realms-1.20.1-forge-mod
+          path: dist/*.jar
+          if-no-files-found: error
+          
